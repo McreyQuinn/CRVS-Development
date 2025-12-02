@@ -255,3 +255,48 @@ export async function isLocationUnderJurisdiction({
 
   return !!result.rows[0].isChild
 }
+
+type LocationHierarchyRow = {
+  id: string
+}
+
+// Given a location ID, this function retrieves the full chain of parent administrative areas
+// from `administrative_areas` corresponding to the location's `administrative_area_id`.
+// Returns an array of IDs representing the location's hierarchy, from top-level parent down to the location itself.
+export async function getLocationHierarchyRaw(locationId: string) {
+  const db = getClient()
+
+  const rawQuery = sql<LocationHierarchyRow[]>`
+    WITH RECURSIVE area_chain AS (
+        SELECT
+            aa.id,
+            aa.parent_id,
+            1 AS depth
+        FROM app.locations l
+        JOIN app.administrative_areas aa
+            ON aa.id = l.administrative_area_id
+        WHERE l.id = ${locationId}
+
+        UNION ALL
+
+        SELECT
+            parent_aa.id,
+            parent_aa.parent_id,
+            ac.depth + 1
+        FROM app.administrative_areas parent_aa
+        JOIN area_chain ac ON ac.parent_id = parent_aa.id
+    )
+
+    SELECT id
+    FROM area_chain
+    ORDER BY depth DESC;
+  `
+
+  const result = await db.executeQuery(rawQuery.compile(db))
+  const hierarchyIds = (result.rows as unknown as LocationHierarchyRow[]).map(
+    (x) => x.id
+  )
+  hierarchyIds.push(locationId)
+
+  return hierarchyIds
+}
